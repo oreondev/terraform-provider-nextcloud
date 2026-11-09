@@ -1,0 +1,28 @@
+# Nextcloud for the acceptance tests: make testacc-up, then make testacc.
+# Test-only credentials; the server listens on 127.0.0.1 only.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: nextcloud-test
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "nextcloud"]
+      interval: 2s
+      retries: 30
+  nextcloud:
+    image: nextcloud:${NEXTCLOUD_VERSION:-35}-apache
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: nextcloud
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: nextcloud-test
+      NEXTCLOUD_ADMIN_USER: admin
+      NEXTCLOUD_ADMIN_PASSWORD: admin-test-password
+      NEXTCLOUD_TRUSTED_DOMAINS: localhost 127.0.0.1
+    ports:
+      - "127.0.0.1:${NEXTCLOUD_PORT:-8080}:80"

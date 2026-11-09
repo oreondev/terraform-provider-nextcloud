@@ -1,0 +1,8 @@
+/bin/
+/dist/
+terraform-provider-nextcloud
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+cover.out

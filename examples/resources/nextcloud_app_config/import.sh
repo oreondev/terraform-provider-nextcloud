@@ -1,0 +1,1 @@
+terraform import nextcloud_app_config.link_expiry core/shareapi_default_expire_date

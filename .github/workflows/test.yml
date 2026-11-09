@@ -1,0 +1,69 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    name: Build, lint and unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Check go.mod and go.sum are tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+      - run: make build
+      - run: make lint-config lint
+      - run: make test
+      - name: Check generated docs are current
+        run: |
+          make docs
+          git diff --exit-code docs
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+
+  acceptance:
+    permissions:
+      contents: read
+    name: Acceptance (Nextcloud ${{ matrix.nextcloud }}, Terraform ${{ matrix.terraform }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        nextcloud: ["32", "33", "34", "35"]
+        terraform: ["1.16.*"]
+        include:
+          - nextcloud: "35"
+            terraform: "1.14.*"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ matrix.terraform }}
+          terraform_wrapper: false
+      - name: Start Nextcloud
+        run: make testacc-up NEXTCLOUD_VERSION=${{ matrix.nextcloud }}
+      - name: Run acceptance tests
+        run: make testacc
+      - name: Nextcloud log on failure
+        if: failure()
+        run: docker compose -f hack/docker-compose.yml -p tfnc${{ matrix.nextcloud }} exec -T -u www-data nextcloud tail -n 100 data/nextcloud.log
