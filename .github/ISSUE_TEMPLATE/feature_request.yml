@@ -1,0 +1,17 @@
+name: Feature request
+description: A resource, data source or attribute you need
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to manage?
+      description: The Nextcloud setting or object, and how you manage it today (web UI, occ, API).
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example configuration
+      description: How you would like to write it in Terraform.
+      render: hcl

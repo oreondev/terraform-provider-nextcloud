@@ -67,3 +67,19 @@ jobs:
       - name: Nextcloud log on failure
         if: failure()
         run: docker compose -f hack/docker-compose.yml -p tfnc${{ matrix.nextcloud }} exec -T -u www-data nextcloud tail -n 100 data/nextcloud.log
+
+  # Single required status check for the branch ruleset, so the rule does not
+  # need updating when the acceptance matrix changes.
+  tests-passed:
+    name: All tests passed
+    if: always()
+    needs: [build, acceptance]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

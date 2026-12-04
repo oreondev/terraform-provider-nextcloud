@@ -1,0 +1,40 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: input
+    id: provider
+    attributes:
+      label: Provider version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: nextcloud
+    attributes:
+      label: Nextcloud version
+      placeholder: "35.0.1"
+    validations:
+      required: true
+  - type: input
+    id: terraform
+    attributes:
+      label: Terraform or OpenTofu version
+      placeholder: "Terraform 1.16.2"
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The smallest configuration that shows the problem. Remove passwords and other secrets.
+      render: hcl
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Expected and actual behaviour
+      description: Include the error output. TF_LOG=DEBUG output helps; remove secrets first.
+    validations:
+      required: true
