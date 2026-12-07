@@ -1,4 +1,4 @@
-# Users, groups and shared team folders
+# Users, groups and folders shared with groups
 
 A complete configuration for a small team:
 
@@ -58,12 +58,12 @@ else still runs in parallel. With provider 0.1.0, run the first apply with
   Move anything you need to keep first (Nextcloud's "transfer ownership",
   `occ files:transfer-ownership`, is not part of this provider).
 - Removing someone from a group removes their access to that team's folder
-  at the next apply. Files they put in a team folder stay there: the folder
+  at the next apply. Files they put in a shared folder stay there: the folder
   belongs to the provider's account, not to them.
 
 ## These are not Team Folders
 
-The team folders here are ordinary folders in the provider account's files,
+The folders here are ordinary folders in the provider account's files,
 shared with a group. They are not the Team Folders app (formerly Group
 folders, `groupfolders`), which has its own storage, quotas and ACLs; this
 provider does not manage that app. Consequences:
@@ -77,7 +77,7 @@ Everything in this configuration is removed from Nextcloud:
 
 - the users are deleted **with their files**;
 - the groups are deleted (users stay, minus the memberships);
-- the team shares are removed, then the team folders; a folder that has
+- the team shares are removed, then the shared folders; a folder that has
   content is not deleted unless you set `force_destroy = true` on it, so the
   destroy stops there until you empty it or set that;
 - `admin_audit` is disabled;
