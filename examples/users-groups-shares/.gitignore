@@ -1,0 +1,8 @@
+# Local state and plans hold account data; never commit them.
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+.terraform/
+.terraform.lock.hcl
+crash.log
