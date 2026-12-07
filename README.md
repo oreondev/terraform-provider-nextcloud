@@ -64,9 +64,22 @@ the Terraform Registry.
 
 - Only attributes set in the configuration are managed; unset ones keep the
   values Nextcloud has.
-- Passwords are write-only: Nextcloud never returns them, so a password
-  changed outside Terraform is not detected. They are marked sensitive and
-  never logged.
+- Passwords (`nextcloud_user.password`, `nextcloud_share.password`) are
+  sensitive, not Terraform write-only arguments: they are hidden in plan
+  output but stored in the state and in saved plan files, so keep state in an
+  encrypted backend with restricted access. Nextcloud never returns them, so a
+  password changed outside Terraform is not detected.
+- The `url` and `token` of a link share grant access to its files; treat
+  state and outputs that contain them as confidential.
+- Destroying `nextcloud_user` deletes the account and its files. To offboard
+  someone, set `enabled = false` first and remove the resource only once the
+  files have been transferred or retained.
+- `groups` on `nextcloud_user` is the complete set: memberships not listed
+  are removed, including after an import.
+- On Nextcloud 35 with PostgreSQL we saw parallel user creation fail with
+  `OCS 101` and leave a half-created account (the next apply then reports
+  `OCS 102`, user already exists). Run `terraform apply -parallelism=1` when
+  creating users, and import any half-created account.
 - Nextcloud adds the `share` permission to every link share by itself, so it
   is not shown or managed for links.
 - `nextcloud_folder` refuses to destroy a folder that has content unless
