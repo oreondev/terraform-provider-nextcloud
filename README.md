@@ -64,22 +64,25 @@ the Terraform Registry.
 
 - Only attributes set in the configuration are managed; unset ones keep the
   values Nextcloud has.
-- Passwords (`nextcloud_user.password`, `nextcloud_share.password`) are
-  sensitive, not Terraform write-only arguments: they are hidden in plan
+- `password` on `nextcloud_user` and `nextcloud_share` is sensitive, not a
+  Terraform write-only argument: they are hidden in plan
   output but stored in the state and in saved plan files, so keep state in an
   encrypted backend with restricted access. Nextcloud never returns them, so a
   password changed outside Terraform is not detected.
-- The `url` and `token` of a link share grant access to its files; treat
-  state and outputs that contain them as confidential.
+- The `url` and `token` of a link share grant access to its files. They are
+  marked sensitive from 0.2.0; treat state that contains them as confidential.
 - Destroying `nextcloud_user` deletes the account and its files. To offboard
   someone, set `enabled = false` first and remove the resource only once the
   files have been transferred or retained.
 - `groups` on `nextcloud_user` is the complete set: memberships not listed
   are removed, including after an import.
-- On Nextcloud 35 with PostgreSQL we saw parallel user creation fail with
-  `OCS 101` and leave a half-created account (the next apply then reports
-  `OCS 102`, user already exists). Run `terraform apply -parallelism=1` when
-  creating users, and import any half-created account.
+- User creation is serialised from 0.2.0. On Nextcloud 35 with PostgreSQL,
+  parallel creation in 0.1.0 could fail with `OCS 101` and leave a
+  half-created account; 0.2.0 finishes such an account and keeps it in state.
+  If an account already exists before Terraform creates it, the provider stops
+  and prints the `terraform import` command.
+- Use `password_wo` with `password_wo_version` (Terraform 1.11 or later) to
+  keep user and link-share passwords out of state.
 - Nextcloud adds the `share` permission to every link share by itself, so it
   is not shown or managed for links.
 - `nextcloud_folder` refuses to destroy a folder that has content unless

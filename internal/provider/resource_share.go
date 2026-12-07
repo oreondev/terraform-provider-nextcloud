@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -52,11 +53,14 @@ type shareModel struct {
 	ShareWith   types.String `tfsdk:"share_with"`
 	Permissions types.Set    `tfsdk:"permissions"`
 	Password    types.String `tfsdk:"password"`
-	Expiration  types.String `tfsdk:"expiration"`
-	Note        types.String `tfsdk:"note"`
-	Label       types.String `tfsdk:"label"`
-	Token       types.String `tfsdk:"token"`
-	URL         types.String `tfsdk:"url"`
+	PasswordWO  types.String `tfsdk:"password_wo"`
+	// PasswordWOVersion triggers sending PasswordWO again.
+	PasswordWOVersion types.Int64  `tfsdk:"password_wo_version"`
+	Expiration        types.String `tfsdk:"expiration"`
+	Note              types.String `tfsdk:"note"`
+	Label             types.String `tfsdk:"label"`
+	Token             types.String `tfsdk:"token"`
+	URL               types.String `tfsdk:"url"`
 }
 
 var dateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
@@ -130,8 +134,19 @@ func (r *shareResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 					"Nextcloud gives a new share. Nextcloud adds `share` to every link share by itself, so it is " +
 					"not shown or managed for links."},
 			"password": schema.StringAttribute{Optional: true, Sensitive: true,
+				Validators: []validator.String{stringvalidator.ConflictsWith(path.MatchRoot("password_wo"))},
 				MarkdownDescription: "Password for a `link` or `email` share. Nextcloud never returns it, so changes " +
-					"made outside Terraform are not detected."},
+					"made outside Terraform are not detected. The value is stored in the Terraform state; prefer " +
+					"`password_wo`. Conflicts with `password_wo`."},
+			"password_wo": schema.StringAttribute{Optional: true, Sensitive: true, WriteOnly: true,
+				Validators: []validator.String{stringvalidator.ConflictsWith(path.MatchRoot("password"))},
+				MarkdownDescription: "Write-only password for a `link` or `email` share: sent to Nextcloud but never " +
+					"stored in the plan or state. Set on create, and on update only when `password_wo_version` " +
+					"changes. Needs Terraform 1.11 or later. Conflicts with `password`."},
+			"password_wo_version": schema.Int64Attribute{Optional: true,
+				Validators: []validator.Int64{int64validator.AlsoRequires(path.MatchRoot("password_wo"))},
+				MarkdownDescription: "Change this number to send `password_wo` again, for example to rotate the " +
+					"link password."},
 			"expiration": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: keep,
 				Validators:          []validator.String{stringvalidator.RegexMatches(dateRe, "must be YYYY-MM-DD")},
 				MarkdownDescription: "Last day the share works, `YYYY-MM-DD`. The server may enforce a default or maximum."},
@@ -139,8 +154,11 @@ func (r *shareResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				MarkdownDescription: "Note shown to the recipient."},
 			"label": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""),
 				MarkdownDescription: "Label of a link share, shown in the owner's sharing list."},
-			"token": schema.StringAttribute{Computed: true, PlanModifiers: keep, MarkdownDescription: "Link token."},
-			"url":   schema.StringAttribute{Computed: true, PlanModifiers: keep, MarkdownDescription: "Public URL of a link share."},
+			"token": schema.StringAttribute{Computed: true, Sensitive: true, PlanModifiers: keep,
+				MarkdownDescription: "Link token. Sensitive: anyone with it can open the share."},
+			"url": schema.StringAttribute{Computed: true, Sensitive: true, PlanModifiers: keep,
+				MarkdownDescription: "Public URL of a link share. Sensitive: anyone with it can open the share, so an " +
+					"output that references it needs `sensitive = true`."},
 		},
 	}
 }
@@ -162,6 +180,8 @@ func (r *shareResource) ValidateConfig(ctx context.Context, req resource.Validat
 			"Nextcloud adds share to every link share; remove it from permissions")
 	case (t == "user" || t == "group") && !m.Password.IsNull():
 		resp.Diagnostics.AddAttributeError(path.Root("password"), "Not supported", "only link and email shares have a password")
+	case (t == "user" || t == "group") && !m.PasswordWO.IsNull():
+		resp.Diagnostics.AddAttributeError(path.Root("password_wo"), "Not supported", "only link and email shares have a password")
 	}
 }
 
@@ -175,13 +195,22 @@ func (r *shareResource) Create(ctx context.Context, req resource.CreateRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	password := known(plan.Password)
+	var wo types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("password_wo"), &wo)...)
+	if !wo.IsNull() && !wo.IsUnknown() {
+		password = wo.ValueString()
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	p := cleanPath(plan.Path.ValueString())
 	s, err := r.c.CreateShare(ctx, nextcloud.ShareCreate{
 		Path:        p,
 		ShareType:   shareTypes[plan.ShareType.ValueString()],
 		ShareWith:   known(plan.ShareWith),
 		Permissions: permissionsToBits(setStrings(ctx, plan.Permissions, &resp.Diagnostics)),
-		Password:    known(plan.Password),
+		Password:    password,
 		Expiration:  known(plan.Expiration),
 		Note:        known(plan.Note),
 		Label:       known(plan.Label),
@@ -253,8 +282,10 @@ func (r *shareResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 	id := state.ID.ValueString()
+	var wo types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("password_wo"), &wo)...)
 	// One field per request: older servers apply only the first.
-	changes := shareChanges(ctx, plan, state, &resp.Diagnostics)
+	changes := shareChanges(ctx, plan, state, wo, &resp.Diagnostics)
 	s, err := r.c.GetShare(ctx, id)
 	for _, f := range changes {
 		if err != nil {
@@ -270,14 +301,23 @@ func (r *shareResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
-func shareChanges(ctx context.Context, plan, state shareModel, diags *diag.Diagnostics) []url.Values {
+// shareChanges lists the updates that turn state into plan. wo is the
+// configured password_wo, which is only sent when password_wo_version changes.
+func shareChanges(ctx context.Context, plan, state shareModel, wo types.String, diags *diag.Diagnostics) []url.Values {
 	var out []url.Values
 	one := func(k, v string) { out = append(out, url.Values{k: {v}}) }
 	if !plan.Permissions.IsUnknown() && !plan.Permissions.Equal(state.Permissions) {
 		one("permissions", strconv.Itoa(permissionsToBits(setStrings(ctx, plan.Permissions, diags))))
 	}
-	if !plan.Password.Equal(state.Password) {
-		one("password", known(plan.Password)) // empty removes it
+	sendWO := !plan.PasswordWOVersion.IsNull() && !plan.PasswordWOVersion.Equal(state.PasswordWOVersion) &&
+		!wo.IsNull() && !wo.IsUnknown()
+	switch {
+	case sendWO:
+		one("password", wo.ValueString())
+	case !plan.Password.Equal(state.Password) && (!plan.Password.IsNull() || wo.IsNull()):
+		// Empty removes it, unless the password moved to password_wo:
+		// then the old one stays until password_wo_version is set.
+		one("password", known(plan.Password))
 	}
 	if !plan.Expiration.IsUnknown() && !plan.Expiration.Equal(state.Expiration) {
 		one("expireDate", known(plan.Expiration))

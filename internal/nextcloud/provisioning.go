@@ -132,6 +132,12 @@ func (c *Client) DeleteUser(ctx context.Context, id string) error {
 	return c.ocs(ctx, http.MethodDelete, "/cloud/users/"+seg(id), nil, nil)
 }
 
+// ResendWelcome calls POST /cloud/users/{id}/welcome, which mails the user
+// the new-account message. The user needs an e-mail address.
+func (c *Client) ResendWelcome(ctx context.Context, id string) error {
+	return c.ocs(ctx, http.MethodPost, "/cloud/users/"+seg(id)+"/welcome", url.Values{}, nil)
+}
+
 // AddUserToGroup calls POST /cloud/users/{id}/groups.
 func (c *Client) AddUserToGroup(ctx context.Context, id, group string) error {
 	return c.ocs(ctx, http.MethodPost, "/cloud/users/"+seg(id)+"/groups", url.Values{"groupid": {group}}, nil)

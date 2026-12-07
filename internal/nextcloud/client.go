@@ -103,6 +103,14 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &e) && (e.StatusCode == http.StatusNotFound || e.OCSCode == http.StatusNotFound)
 }
 
+// OCSCode returns the OCS status code of an APIError, or 0 for any other error.
+func OCSCode(err error) int {
+	if e, ok := errors.AsType[*APIError](err); ok {
+		return e.OCSCode
+	}
+	return 0
+}
+
 type ocsEnvelope struct {
 	OCS struct {
 		Meta struct {

@@ -110,8 +110,9 @@ func (p *ncProvider) Configure(ctx context.Context, req provider.ConfigureReques
 		resp.Diagnostics.AddError("Invalid Nextcloud configuration", err.Error())
 		return
 	}
-	resp.ResourceData = c
-	resp.DataSourceData = c
+	pd := &providerData{client: c}
+	resp.ResourceData = pd
+	resp.DataSourceData = pd
 }
 
 func (p *ncProvider) Resources(context.Context) []func() resource.Resource {
