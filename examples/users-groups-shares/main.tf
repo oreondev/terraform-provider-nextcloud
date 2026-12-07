@@ -7,7 +7,7 @@ terraform {
   required_providers {
     nextcloud = {
       source  = "oreondev/nextcloud"
-      version = ">= 0.1.1"
+      version = ">= 0.2.0"
     }
     random = {
       source  = "hashicorp/random"

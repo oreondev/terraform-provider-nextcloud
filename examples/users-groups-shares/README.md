@@ -44,7 +44,7 @@ NEXTCLOUD_PORT=8080` at the root.
 
 ## Parallelism
 
-Terraform runs up to 10 operations at once. From 0.1.1 the provider creates
+Terraform runs up to 10 operations at once. From 0.2.0 the provider creates
 users one at a time, because parallel `POST /cloud/users` calls can fail on
 Nextcloud 35 with PostgreSQL and leave an account half-created; everything
 else still runs in parallel. With provider 0.1.0, run the first apply with
