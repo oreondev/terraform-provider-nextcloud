@@ -9,6 +9,10 @@
 - `nextcloud_share`: `token` and `url` are now sensitive, since anyone with a
   link can open the share. An output that references either now needs
   `sensitive = true`, or Terraform refuses to plan.
+- After the upgrade, the first plan shows no resource changes but
+  `terraform plan -detailed-exitcode` returns 2 once, because the output's
+  sensitive flag changes. One apply with no resource changes clears it.
+  Pipelines that treat exit code 2 as drift will flag this run.
 
 ### Fixes
 
@@ -23,7 +27,8 @@
   just before, the provider applies the remaining settings and manages the
   account, with a warning. The create request is never sent twice.
 - `nextcloud_user`: creating a user whose ID already exists now fails before
-  sending the create, with the `terraform import` command to run. An account
+  sending the create, with a `terraform import` hint (replace the resource
+  address placeholder with your own). An account
   left half-created by 0.1.0 can be imported and finished by the next apply.
 
 ### Features
