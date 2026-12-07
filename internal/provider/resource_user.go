@@ -18,8 +18,13 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -28,6 +33,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/oreondev/terraform-provider-nextcloud/internal/nextcloud"
@@ -35,18 +41,23 @@ import (
 
 func newUserResource() resource.Resource { return &userResource{} }
 
-type userResource struct{ c *nextcloud.Client }
+type userResource struct {
+	c  *nextcloud.Client
+	pd *providerData
+}
 
 type userModel struct {
-	ID          types.String `tfsdk:"id"`
-	UserID      types.String `tfsdk:"user_id"`
-	Password    types.String `tfsdk:"password"`
-	DisplayName types.String `tfsdk:"display_name"`
-	Email       types.String `tfsdk:"email"`
-	Quota       types.String `tfsdk:"quota"`
-	Language    types.String `tfsdk:"language"`
-	Enabled     types.Bool   `tfsdk:"enabled"`
-	Groups      types.Set    `tfsdk:"groups"`
+	ID                types.String `tfsdk:"id"`
+	UserID            types.String `tfsdk:"user_id"`
+	Password          types.String `tfsdk:"password"`
+	PasswordWO        types.String `tfsdk:"password_wo"`
+	PasswordWOVersion types.Int64  `tfsdk:"password_wo_version"`
+	DisplayName       types.String `tfsdk:"display_name"`
+	Email             types.String `tfsdk:"email"`
+	Quota             types.String `tfsdk:"quota"`
+	Language          types.String `tfsdk:"language"`
+	Enabled           types.Bool   `tfsdk:"enabled"`
+	Groups            types.Set    `tfsdk:"groups"`
 }
 
 func (r *userResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -64,8 +75,19 @@ func (r *userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			"user_id": schema.StringAttribute{Required: true, MarkdownDescription: "Login name; cannot be changed.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()}},
 			"password": schema.StringAttribute{Optional: true, Sensitive: true,
+				Validators: []validator.String{stringvalidator.ConflictsWith(path.MatchRoot("password_wo"))},
 				MarkdownDescription: "Initial or new password. Nextcloud never returns it, so changes made outside " +
-					"Terraform are not detected. Leave it unset with `email` set to have Nextcloud mail a link to set one."},
+					"Terraform are not detected. Leave it unset with `email` set to have Nextcloud mail a link to set one. " +
+					"The value is stored in the Terraform state; prefer `password_wo`. Conflicts with `password_wo`."},
+			"password_wo": schema.StringAttribute{Optional: true, Sensitive: true, WriteOnly: true,
+				Validators: []validator.String{stringvalidator.ConflictsWith(path.MatchRoot("password"))},
+				MarkdownDescription: "Write-only password: sent to Nextcloud but never stored in the plan or state. " +
+					"Set on create, and on update only when `password_wo_version` changes. Needs Terraform 1.11 or " +
+					"later. Conflicts with `password`."},
+			"password_wo_version": schema.Int64Attribute{Optional: true,
+				Validators: []validator.Int64{int64validator.AlsoRequires(path.MatchRoot("password_wo"))},
+				MarkdownDescription: "Change this number to send `password_wo` again, for example to rotate the " +
+					"password. Terraform cannot see changes to a write-only value by itself."},
 			"display_name": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: keep,
 				MarkdownDescription: "Full name shown in Nextcloud. Defaults to the user ID."},
 			"email": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: keep,
@@ -85,7 +107,9 @@ func (r *userResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 }
 
 func (r *userResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
-	r.c = configureResource(req, resp)
+	if r.pd = dataFrom(req.ProviderData, &resp.Diagnostics); r.pd != nil {
+		r.c = r.pd.client
+	}
 }
 
 func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -101,12 +125,22 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 			return
 		}
 	}
+	password := known(plan.Password)
+	var wo types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("password_wo"), &wo)...)
+	if !wo.IsNull() && !wo.IsUnknown() {
+		password = wo.ValueString()
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	id := plan.UserID.ValueString()
-	err := r.c.CreateUser(ctx, nextcloud.UserCreate{ID: id, Password: plan.Password.ValueString(),
+	r.pd.userCreate.Lock()
+	resp.Diagnostics.Append(createUser(ctx, r.c, nextcloud.UserCreate{ID: id, Password: password,
 		DisplayName: known(plan.DisplayName), Email: known(plan.Email), Quota: known(plan.Quota),
-		Language: known(plan.Language), Groups: groups})
-	if err != nil {
-		apiError(&resp.Diagnostics, "create user "+id, err)
+		Language: known(plan.Language), Groups: groups})...)
+	r.pd.userCreate.Unlock()
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	if !plan.Enabled.ValueBool() {
@@ -193,6 +227,11 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		}
 	}
 	upd("password", plan.Password, state.Password)
+	if !plan.PasswordWOVersion.IsNull() && !plan.PasswordWOVersion.Equal(state.PasswordWOVersion) {
+		var wo types.String
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("password_wo"), &wo)...)
+		upd("password", wo, types.StringNull())
+	}
 	if !plan.Enabled.Equal(state.Enabled) {
 		if err := r.c.SetUserEnabled(ctx, id, plan.Enabled.ValueBool()); err != nil {
 			apiError(&resp.Diagnostics, "enable or disable user "+id, err)
@@ -237,6 +276,101 @@ func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 func (r *userResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	resource.ImportStatePassthroughID(ctx, path.Root("user_id"), req, resp)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+}
+
+// createUser creates the account u. It must run under providerData.userCreate.
+//
+// Nextcloud writes the account row (with the password) first and then runs
+// post-create listeners, groups, display name, quota, language and e-mail.
+// When a listener fails (seen on Nextcloud 35 with PostgreSQL: SQLSTATE
+// 3B001 in the DAV address-book sync) the API answers OCS 101 although the
+// account exists, and a retried POST fails with OCS 102. So the create is
+// sent once; after an ambiguous failure (OCS 101, a 5xx or a transport
+// error) the user is read back, and if the account now exists, having not
+// existed just before, the remaining settings are applied with the same
+// update calls Nextcloud would have made and the account is adopted.
+func createUser(ctx context.Context, c *nextcloud.Client, u nextcloud.UserCreate) diag.Diagnostics {
+	var diags diag.Diagnostics
+	importCmd := fmt.Sprintf("terraform import '<resource address>' %s", u.ID)
+	importHint := "To manage it with Terraform, import it: " + importCmd
+	_, err := c.GetUser(ctx, u.ID)
+	switch {
+	case err == nil:
+		diags.AddError("Nextcloud: user "+u.ID+" already exists",
+			"An account with this user ID exists already. "+importHint)
+		return diags
+	case !nextcloud.IsNotFound(err):
+		apiError(&diags, "look up user "+u.ID, err)
+		return diags
+	}
+	err = c.CreateUser(ctx, u)
+	if err == nil {
+		return diags
+	}
+	if nextcloud.OCSCode(err) == 102 {
+		diags.AddError("Nextcloud: user "+u.ID+" already exists", err.Error()+"\n\n"+importHint)
+		return diags
+	}
+	if !ambiguousCreateError(err) {
+		apiError(&diags, "create user "+u.ID, err)
+		return diags
+	}
+	if _, gerr := c.GetUser(ctx, u.ID); gerr != nil {
+		apiError(&diags, "create user "+u.ID, err) // the account was not created
+		return diags
+	}
+	if aerr := finishUser(ctx, c, u); aerr != nil {
+		diags.AddError("Nextcloud: user "+u.ID+" was only partly created",
+			fmt.Sprintf("Nextcloud reported %v, but the account exists. Completing its settings then failed: %v\n\n"+
+				"Check the Nextcloud log, then either delete the account in Nextcloud and apply again, or import "+
+				"it and apply again to finish its settings: %s",
+				err, aerr, importCmd))
+		return diags
+	}
+	diags.AddWarning("Nextcloud: user "+u.ID+" needed completing",
+		fmt.Sprintf("Nextcloud reported %v, but the account had been created. The provider applied the remaining "+
+			"settings (display name, e-mail, quota, language, groups) and manages the account as planned. "+
+			"Check the Nextcloud log for the cause.", err))
+	return diags
+}
+
+// ambiguousCreateError reports whether a failed POST /cloud/users may still
+// have created the account: Nextcloud's catch-all OCS 101 ("Bad request"),
+// a server error, or no answer at all.
+func ambiguousCreateError(err error) bool {
+	var e *nextcloud.APIError
+	if !errors.As(err, &e) {
+		return true
+	}
+	return e.OCSCode == 101 || e.StatusCode >= http.StatusInternalServerError
+}
+
+// finishUser applies what POST /cloud/users does after writing the account
+// row. The password is not sent again: the user backend stores it with the
+// row, and a password-history policy would reject the same value.
+func finishUser(ctx context.Context, c *nextcloud.Client, u nextcloud.UserCreate) error {
+	for _, g := range u.Groups {
+		if err := c.AddUserToGroup(ctx, u.ID, g); err != nil {
+			return err
+		}
+	}
+	for _, f := range []struct{ key, value string }{
+		{"displayname", u.DisplayName}, {"quota", u.Quota}, {"language", u.Language}, {"email", u.Email},
+	} {
+		if f.value == "" {
+			continue
+		}
+		if err := c.UpdateUser(ctx, u.ID, f.key, f.value); err != nil {
+			return err
+		}
+	}
+	// Without a password Nextcloud set a random one and would have mailed a
+	// set-up link; the resent welcome mail has none, but "Forgot password"
+	// works once the e-mail address is set.
+	if u.Password == "" && u.Email != "" {
+		_ = c.ResendWelcome(ctx, u.ID) // best effort: mail is often not configured
+	}
+	return nil
 }
 
 // known returns the value of v, or "" when it is null or unknown.

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -28,16 +29,35 @@ import (
 	"github.com/oreondev/terraform-provider-nextcloud/internal/nextcloud"
 )
 
-// clientFrom takes the configured client out of provider data.
-func clientFrom(data any, diags *diag.Diagnostics) *nextcloud.Client {
+// providerData is what Configure hands to resources and data sources: one
+// per provider configuration.
+type providerData struct {
+	client *nextcloud.Client
+	// userCreate serialises user creation. Nextcloud 35 on PostgreSQL can
+	// fail parallel POST /cloud/users calls in the DAV address-book sync
+	// that runs after the account row is written (SQLSTATE 3B001), leaving
+	// a half-created account. Other operations stay parallel.
+	userCreate sync.Mutex
+}
+
+// dataFrom takes the provider data out of a Configure request.
+func dataFrom(data any, diags *diag.Diagnostics) *providerData {
 	if data == nil {
 		return nil // not configured yet (validation)
 	}
-	c, ok := data.(*nextcloud.Client)
+	pd, ok := data.(*providerData)
 	if !ok {
 		diags.AddError("Unexpected provider data", fmt.Sprintf("got %T", data))
 	}
-	return c
+	return pd
+}
+
+// clientFrom takes the configured client out of provider data.
+func clientFrom(data any, diags *diag.Diagnostics) *nextcloud.Client {
+	if pd := dataFrom(data, diags); pd != nil {
+		return pd.client
+	}
+	return nil
 }
 
 func configureResource(req resource.ConfigureRequest, resp *resource.ConfigureResponse) *nextcloud.Client {

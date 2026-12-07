@@ -23,18 +23,24 @@ resource "nextcloud_share" "handbook_team" {
 resource "nextcloud_share" "handbook_public" {
   path       = nextcloud_folder.handbook.path
   share_type = "link"
-  password   = var.handbook_link_password
   expiration = "2027-06-30"
   label      = "Contractors"
+
+  # Write-only (Terraform 1.11+): not stored in state. Bump the version to
+  # send a new password.
+  password_wo         = var.handbook_link_password
+  password_wo_version = 1
 }
 
 variable "handbook_link_password" {
   type      = string
   sensitive = true
+  ephemeral = true
 }
 
 output "handbook_url" {
-  value = nextcloud_share.handbook_public.url
+  value     = nextcloud_share.handbook_public.url
+  sensitive = true # read it with: terraform output -raw handbook_url
 }
 ```
 
@@ -48,18 +54,22 @@ output "handbook_url" {
 
 ### Optional
 
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
 - `expiration` (String) Last day the share works, `YYYY-MM-DD`. The server may enforce a default or maximum.
 - `label` (String) Label of a link share, shown in the owner's sharing list.
 - `note` (String) Note shown to the recipient.
-- `password` (String, Sensitive) Password for a `link` or `email` share. Nextcloud never returns it, so changes made outside Terraform are not detected.
+- `password` (String, Sensitive) Password for a `link` or `email` share. Nextcloud never returns it, so changes made outside Terraform are not detected. The value is stored in the Terraform state; prefer `password_wo`. Conflicts with `password_wo`.
+- `password_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Write-only password for a `link` or `email` share: sent to Nextcloud but never stored in the plan or state. Set on create, and on update only when `password_wo_version` changes. Needs Terraform 1.11 or later. Conflicts with `password`.
+- `password_wo_version` (Number) Change this number to send `password_wo` again, for example to rotate the link password.
 - `permissions` (Set of String) Any of `read`, `update`, `create`, `delete` and `share`. Defaults to what Nextcloud gives a new share. Nextcloud adds `share` to every link share by itself, so it is not shown or managed for links.
 - `share_with` (String) User ID, group ID or e-mail address. Required unless `share_type` is `link`.
 
 ### Read-Only
 
 - `id` (String) Share ID.
-- `token` (String) Link token.
-- `url` (String) Public URL of a link share.
+- `token` (String, Sensitive) Link token. Sensitive: anyone with it can open the share.
+- `url` (String, Sensitive) Public URL of a link share. Sensitive: anyone with it can open the share, so an output that references it needs `sensitive = true`.
 
 ## Import
 
