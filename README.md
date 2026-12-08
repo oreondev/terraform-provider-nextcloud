@@ -92,8 +92,15 @@ the Terraform Registry.
 
 ## Compatibility
 
-Tested against Nextcloud 32 to 35 with Terraform 1.14 and 1.16. Users,
-groups, apps and app configuration need an administrator account.
+Tested against Nextcloud 32 to 35 with Terraform 1.14 and 1.16 in CI, and
+end to end from the published 0.2.0 release with Terraform 1.17 and OpenTofu
+1.13, on PostgreSQL and MariaDB. Users, groups, apps and app configuration need
+an administrator account.
+
+The provider is published on both the Terraform Registry and the OpenTofu
+Registry, so the short source `oreondev/nextcloud` works with either tool.
+
+Write-only `password_wo` needs Terraform 1.11 or OpenTofu 1.11 or later.
 
 ## Developing
 
