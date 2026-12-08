@@ -97,14 +97,8 @@ end to end from the published 0.2.0 release with Terraform 1.17 and OpenTofu
 1.13, on PostgreSQL and MariaDB. Users, groups, apps and app configuration need
 an administrator account.
 
-With OpenTofu, use the full source address until the provider is listed in the
-OpenTofu Registry:
-
-```hcl
-nextcloud = {
-  source = "registry.terraform.io/oreondev/nextcloud"
-}
-```
+The provider is published on both the Terraform Registry and the OpenTofu
+Registry, so the short source `oreondev/nextcloud` works with either tool.
 
 Write-only `password_wo` needs Terraform 1.11 or OpenTofu 1.11 or later.
 
